@@ -1,6 +1,7 @@
 #include "common.h"
 #include "config.h"
 #include "device_ctrl.h"
+#include "key_input.h"
 #include "log.h"
 #include "net_server.h"
 #include "state_machine.h"
@@ -29,7 +30,9 @@ int main(void)
     net_server_t server;
     device_ctrl_t dev_ctrl;
     uart_t uart;
+    key_input_t key_input;
     int uart_started = 0;
+    int key_input_started = 0;
 
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
@@ -61,11 +64,7 @@ int main(void)
     }
 
     /*
-     * 启动 TCP 网络模块
-     *
-     * 注意：
-     * 现在 net_server_start 多了一个 temp_alarm_threshold 参数。
-     * 这样 TCP 收到 TEMP:60 也能走 protocol 统一解析。
+     * 启动 TCP 网络模块。
      */
     if (net_server_start(&server,
                          cfg.server_port,
@@ -78,7 +77,7 @@ int main(void)
     }
 
     /*
-     * 根据配置决定是否启用 UART
+     * 根据配置决定是否启用 UART。
      */
     if (cfg.enable_uart) {
         if (uart_start(&uart,
@@ -103,7 +102,7 @@ int main(void)
     }
 
     /*
-     * 启动设备控制模拟输出模块
+     * 启动设备控制模拟输出模块。
      */
     if (device_ctrl_start(&dev_ctrl,
                           cfg.device_status_path,
@@ -118,6 +117,33 @@ int main(void)
         state_machine_deinit(&sm);
         log_close();
         return RET_ERR;
+    }
+
+    /*
+     * 启动本地按键输入模块。
+     *
+     * 现在 key_input 模块也接入 protocol：
+     *   KEY_ENTER -> START -> protocol_parse() -> EVENT_START
+     *
+     * 后续新增按钮时：
+     *   KEY_ESC -> STOP
+     *   KEY_F   -> FAULT
+     *   KEY_R   -> RESET
+     */
+    if (key_input_start(&key_input,
+                        "/dev/input/event1",
+                        cfg.temp_alarm_threshold,
+                        &sm) == 0) {
+        key_input_started = 1;
+        log_write(LOG_INFO, "key input module started");
+    } else {
+        key_input_started = 0;
+
+        log_write(LOG_WARN,
+                  "key input not started, /dev/input/event1 unavailable");
+
+        printf("warning: key input not started, /dev/input/event1 unavailable\n");
+        printf("tcp/uart/device_ctrl modules still work\n");
     }
 
     current_state = state_machine_get_state(&sm);
@@ -139,6 +165,12 @@ int main(void)
         printf("uart module: disabled by config\n");
     }
 
+    if (key_input_started) {
+        printf("key input device: /dev/input/event1\n");
+    } else {
+        printf("key input module: not started\n");
+    }
+
     printf("device status file: %s\n", cfg.device_status_path);
     printf("press Ctrl+C to quit\n");
 
@@ -150,8 +182,12 @@ int main(void)
     }
 
     /*
-     * 按启动的反方向关闭模块
+     * 按启动的反方向关闭模块。
      */
+    if (key_input_started) {
+        key_input_stop(&key_input);
+    }
+
     device_ctrl_stop(&dev_ctrl);
 
     if (uart_started) {
