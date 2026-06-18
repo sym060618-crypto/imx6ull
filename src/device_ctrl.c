@@ -40,10 +40,9 @@
  * step   = 50000ns
  * tick   = 50000us = 50ms
  */
-#define BUZZER_PWM_PERIOD_NS     1000000
-#define BUZZER_PWM_STEP_NS       50000
+#define BUZZER_PWM_PERIOD_NS     2000000
+#define BUZZER_PWM_STEP_NS       25000
 #define DEVICE_CTRL_TICK_US      50000
-
 typedef struct {
     const char *green_led;
     const char *yellow_led;
